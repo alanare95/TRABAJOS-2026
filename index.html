@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa de pozos y visitas</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  html, body { height: 100%; margin: 0; font-family: Arial, sans-serif; color: #222; }
+  body { display: flex; flex-direction: column; }
+  #bar { padding: 8px 12px; background: #1F4E78; color: #fff; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 14px; }
+  #bar label.btn { background: #fff; color: #1F4E78; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+  #bar input[type=file] { display: none; }
+  #bar select { padding: 5px 8px; font-size: 14px; border-radius: 6px; border: 0; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #panel { width: 370px; background: #f5f7fa; overflow-y: auto; border-right: 1px solid #ccd3da; padding: 10px; box-sizing: border-box; }
+  #map { flex: 1; background: #ddd; }
+  #buscar { width: 100%; box-sizing: border-box; padding: 8px; font-size: 14px; border: 1px solid #b8c1cc; border-radius: 6px; }
+  .fila { display: flex; gap: 8px; margin: 8px 0; align-items: center; font-size: 13px; }
+  .fila select { flex: 1; padding: 4px; }
+  .item { background: #fff; border: 1px solid #dde3ea; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .item:hover { border-color: #1F4E78; background: #eef4fb; }
+  .item b { font-size: 14px; }
+  .chip { font-size: 12px; padding: 2px 7px; border-radius: 10px; color: #fff; white-space: nowrap; }
+  .ok { background: #2E7D32; } .no { background: #C62828; } .cero { background: #8a949e; }
+  .pin { border-radius: 50%; color: #fff; font-weight: bold; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
+  .btnl { background: #1F4E78; color: #fff; border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px; margin-right: 6px; }
+  .btnl.sec { background: #fff; color: #1F4E78; border: 1px solid #1F4E78; }
+  h2 { margin: 8px 0 2px; font-size: 18px; }
+  .sub { color: #5b6570; font-size: 13px; margin-bottom: 8px; }
+  .kpis { display: flex; gap: 6px; margin: 8px 0; }
+  .kpi { flex: 1; background: #fff; border: 1px solid #dde3ea; border-radius: 8px; padding: 6px; text-align: center; }
+  .kpi b { display: block; font-size: 20px; } .kpi span { font-size: 11px; color: #5b6570; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; }
+  th, td { border: 1px solid #dde3ea; padding: 4px 6px; text-align: center; } td:first-child, th:first-child { text-align: left; }
+  th { background: #1F4E78; color: #fff; }
+  .visita { background: #fff; border-left: 4px solid #2E7D32; border-radius: 4px; padding: 6px 8px; margin: 5px 0; font-size: 13px; }
+  .visita.no { border-left-color: #C62828; background: #fff; color: inherit; }
+  .visita small { color: #5b6570; }
+  .leyenda { background: #fff; padding: 6px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; box-shadow: 0 1px 5px rgba(0,0,0,.4); }
+  .pt { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+  #aviso { font-size: 12px; color: #8a4b00; margin-top: 6px; }
+  @media (max-width: 800px) {
+    #main { flex-direction: column-reverse; }
+    #panel { width: 100%; height: 48%; border-right: 0; border-top: 1px solid #ccd3da; }
+    #map { height: 52%; flex: none; }
+  }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label class="btn">Cargar mi Excel<input type="file" id="file" accept=".xlsx,.xls"></label>
+  <select id="fmes"><option value="">Todos los meses</option></select>
+  <select id="fper"><option value="">Todo el personal</option></select>
+  <label><input type="checkbox" id="ocultar0"> Ocultar pozos con 0</label>
+  <span id="msg">Cargando datos…</span>
+</div>
+<div id="main">
+  <div id="panel">
+    <div id="vista-lista">
+      <input id="buscar" type="search" placeholder="Buscar pozo…">
+      <div class="fila">Ordenar por
+        <select id="orden"><option value="nombre">Nombre</option><option value="visitas">Más visitas</option><option value="menos">Menos visitas</option></select>
+        <button class="btnl sec" id="vertodo">Ver todo</button>
+      </div>
+      <div id="resumen" class="sub"></div>
+      <div id="lista"></div>
+      <div id="aviso"></div>
+    </div>
+    <div id="vista-detalle" style="display:none"></div>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+var MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+var TIPOS = ["Mantenimiento (MTTO)", "Reposición de hipoclorito", "Entrega de gas cloro", "Entrega de hipoclorito", "Otras actividades"];
+var coords = {}, base = [], regs = [], porPozo = {}, sel = null, aviso = "", fuente = "";
+
+/* ---------- Mapa ---------- */
+var map = L.map("map").setView([25.42, -101.0], 11);
+var sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Tiles &copy; Esri" });
+var esri = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Tiles &copy; Esri" });
+var carto = L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 20, attribution: "&copy; OpenStreetMap contributors &copy; CARTO" });
+var osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
+sat.addTo(map);
+L.control.layers({ "Satélite (Esri)": sat, "Calles (Esri)": esri, "Calles (CARTO)": carto, "Calles (OpenStreetMap)": osm }, null, { position: "topright" }).addTo(map);
+L.control.scale({ metric: true, imperial: false, position: "bottomright" }).addTo(map);
+var fallos = 0;
+[sat, esri, carto, osm].forEach(function (c) {
+  c.on("tileerror", function () { fallos++; if (fallos === 5) document.getElementById("msg").textContent = "No cargó el fondo: prueba otra capa (arriba a la derecha) o revisa tu red."; });
+});
+var ley = L.control({ position: "bottomleft" });
+ley.onAdd = function () {
+  var d = L.DomUtil.create("div", "leyenda");
+  d.innerHTML = '<span class="pt" style="background:#2E7D32"></span>Muchas visitas<br><span class="pt" style="background:#F9A825"></span>Pocas<br><span class="pt" style="background:#C62828"></span>Ninguna o muy pocas';
+  return d;
+};
+ley.addTo(map);
+var capa = L.layerGroup().addTo(map), anillo = null;
+
+/* ---------- Utilidades ---------- */
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+function clave(s) { return String(s == null ? "" : s).trim().replace(/\s+/g, " ").toUpperCase(); }
+function norm(s) { return String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase(); }
+function leerFecha(v) {
+  var y, m, d;
+  if (v instanceof Date) { y = v.getFullYear(); m = v.getMonth() + 1; d = v.getDate(); }
+  else if (typeof v === "number") { var p = XLSX.SSF.parse_date_code(v); if (!p) return null; y = p.y; m = p.m; d = p.d; }
+  else if (typeof v === "string") {
+    var s = v.trim(), a = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/), b = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (a) { d = +a[1]; m = +a[2]; y = +a[3]; } else if (b) { y = +b[1]; m = +b[2]; d = +b[3]; } else return null;
+  } else return null;
+  if (y < 2000 || m < 1 || m > 12) return null;
+  return { ym: y * 100 + m, num: y * 10000 + m * 100 + d, txt: ("0" + d).slice(-2) + "/" + ("0" + m).slice(-2) + "/" + y };
+}
+function tipoDe(act) {
+  var t = norm(act);
+  if (/\bmt{1,2}o{1,2}\b/.test(t) || /mantenim/.test(t)) return 0;
+  if (/repo|reposi|reps/.test(t)) return 1;
+  if (/gas/.test(t) && /(recep|entreg|carga)/.test(t)) return 2;
+  if (/(hipoclor|tambo)/.test(t) && /(recep|entreg|carga)/.test(t)) return 3;
+  return 4;
+}
+function color(v, max) { var t = max ? v / max : 0; return t > 0.66 ? "#2E7D32" : t > 0.33 ? "#F9A825" : "#C62828"; }
+function hoja(wb, nombre) { var n = wb.SheetNames.filter(function (x) { return norm(x) === norm(nombre); })[0]; return n ? wb.Sheets[n] : null; }
+function leerCoords(h, esCatalogo) {
+  if (!h) return [];
+  var nombres = [];
+  XLSX.utils.sheet_to_json(h, { header: 1 }).slice(1).forEach(function (r) {
+    var k = clave(r[0]); if (!k) return;
+    nombres.push(k);
+    var lat = parseFloat(r[1]), lon = parseFloat(r[2]);
+    if (isFinite(lat) && isFinite(lon) && !coords[k]) {
+      coords[k] = { nombre: String(r[0]).trim(), lat: lat, lon: lon, zona: "", clorado: "" };
+      if (esCatalogo) { coords[k].zona = String(r[3] || "").trim(); coords[k].clorado = norm(r[4]); }
+    }
+  });
+  return nombres;
+}
+
+/* ---------- Carga de datos ---------- */
+function cargarLibro(buffer, nombre) {
+  var wb = XLSX.read(buffer, { type: "array" });
+  var ha = hoja(wb, "Actividades");
+  if (!ha) { $("msg").textContent = 'No encontré la hoja "Actividades"'; return; }
+  coords = {}; regs = []; porPozo = {}; sel = null;
+  leerCoords(hoja(wb, "Catálogo"), true);
+  var listaP = leerCoords(hoja(wb, "Puestos"), false);
+  var filas = XLSX.utils.sheet_to_json(ha, { header: 1 });
+  var colDesc = -1;
+  (filas[0] || []).forEach(function (h, i) { if (i > 4 && /descripcion|observacion|comentario|detalle/.test(norm(h))) colDesc = i; });
+  var meses = {}, pers = {}, sinCoord = {}, usados = {};
+  filas.slice(1).forEach(function (r) {
+    var p = clave(r[2]); if (!p) return;
+    var e = norm(r[4]), ok = /^(si|realizada)/.test(e), no = /^no/.test(e);
+    if (!ok && !no) return;
+    if (!coords[p]) { sinCoord[p] = (sinCoord[p] || 0) + 1; return; }
+    var f = leerFecha(r[0]), per = clave(r[1]), act = String(r[3] == null ? "" : r[3]).trim();
+    var reg = { p: p, per: per, ym: f ? f.ym : 0, num: f ? f.num : 0, fecha: f ? f.txt : "sin fecha", act: act, tipo: tipoDe(act), ok: ok,
+                desc: colDesc >= 0 && r[colDesc] != null ? String(r[colDesc]).trim() : "" };
+    regs.push(reg); (porPozo[p] = porPozo[p] || []).push(reg);
+    usados[p] = 1; if (f) meses[f.ym] = 1; if (per) pers[per] = 1;
+  });
+  base = []; var vistos = {};
+  listaP.concat(Object.keys(usados)).forEach(function (k) { if (coords[k] && !vistos[k]) { vistos[k] = 1; base.push(k); } });
+  var fm = $("fmes"), fp = $("fper");
+  fm.innerHTML = '<option value="">Todos los meses</option>';
+  Object.keys(meses).map(Number).sort(function (a, b) { return a - b; }).forEach(function (ym) {
+    var o = document.createElement("option"); o.value = ym; o.textContent = MESES[ym % 100 - 1] + " " + Math.floor(ym / 100); fm.appendChild(o);
+  });
+  fp.innerHTML = '<option value="">Todo el personal</option>';
+  Object.keys(pers).sort().forEach(function (p) { var o = document.createElement("option"); o.value = p; o.textContent = p; fp.appendChild(o); });
+  var falt = Object.keys(sinCoord);
+  aviso = falt.length ? "Sin coordenadas en el Catálogo (no aparecen en el mapa): " + falt.map(function (k) { return k + " (" + sinCoord[k] + ")"; }).join(", ") : "";
+  fuente = nombre;
+  var pts = refrescar();
+  if (pts.length > 1) map.fitBounds(pts, { padding: [50, 50] });
+  if (!base.length) $("msg").textContent = "No encontré pozos con coordenadas (revisa las hojas Puestos o Catálogo)";
+}
+
+/* ---------- Cálculo y dibujo ---------- */
+function visitasDe(k) {
+  var fm = $("fmes").value, fp = $("fper").value;
+  return (porPozo[k] || []).filter(function (r) { return (!fm || String(r.ym) === fm) && (!fp || r.per === fp); });
+}
+function resumenDe(k) {
+  var v = visitasDe(k), ok = 0, no = 0;
+  v.forEach(function (r) { if (r.ok) ok++; else no++; });
+  return { ok: ok, no: no, visitas: v };
+}
+function refrescar() {
+  capa.clearLayers(); anillo = null;
+  var ocultar = $("ocultar0").checked, q = norm($("buscar").value), orden = $("orden").value;
+  var datos = base.map(function (k) { var s = resumenDe(k); return { k: k, c: coords[k], ok: s.ok, no: s.no }; });
+  var grupos = {};
+  datos.forEach(function (d) {
+    var g = grupos[d.c.lat + "," + d.c.lon] = grupos[d.c.lat + "," + d.c.lon] || { lat: d.c.lat, lon: d.c.lon, items: [], ok: 0, no: 0 };
+    g.items.push(d); g.ok += d.ok; g.no += d.no;
+  });
+  var lista = Object.keys(grupos).map(function (k) { return grupos[k]; });
+  var max = Math.max.apply(null, lista.map(function (g) { return g.ok; }).concat([1]));
+  var pts = [], totOk = 0, totNo = 0;
+  lista.forEach(function (g) {
+    totOk += g.ok; totNo += g.no;
+    if (ocultar && g.ok + g.no === 0) return;
+    var size = 30 + Math.round(26 * (g.ok / max));
+    var icon = L.divIcon({ className: "", html: '<div class="pin" style="width:' + size + 'px;height:' + size + 'px;background:' + color(g.ok, max) + ';font-size:' + Math.round(size / 2.2) + 'px">' + g.ok + "</div>", iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
+    var m = L.marker([g.lat, g.lon], { icon: icon }).addTo(capa);
+    var nombres = g.items.map(function (d) { return d.c.nombre; }).join(" / ");
+    m.bindTooltip(nombres + "<br>" + g.ok + " realizadas, " + g.no + " no realizadas", { direction: "top", offset: [0, -size / 2] });
+    m.on("click", function () {
+      var mejor = g.items.slice().sort(function (a, b) { return (b.ok + b.no) - (a.ok + a.no); })[0];
+      seleccionar(mejor.k);
+    });
+    pts.push([g.lat, g.lon]);
+    if (sel && coords[sel] && coords[sel].lat === g.lat && coords[sel].lon === g.lon)
+      anillo = L.circleMarker([g.lat, g.lon], { radius: size / 2 + 8, color: "#1565C0", weight: 4, fill: false }).addTo(capa);
+  });
+  var vis = datos.filter(function (d) { return (!ocultar || d.ok + d.no > 0) && (!q || norm(d.c.nombre).indexOf(q) >= 0); });
+  vis.sort(function (a, b) {
+    if (orden === "visitas") return (b.ok + b.no) - (a.ok + a.no) || a.c.nombre.localeCompare(b.c.nombre);
+    if (orden === "menos") return (a.ok + a.no) - (b.ok + b.no) || a.c.nombre.localeCompare(b.c.nombre);
+    return a.c.nombre.localeCompare(b.c.nombre);
+  });
+  $("lista").innerHTML = vis.map(function (d) {
+    return '<div class="item" data-k="' + esc(d.k) + '"><b>' + esc(d.c.nombre) + '</b><span>' +
+      '<span class="chip ' + (d.ok ? "ok" : "cero") + '">' + d.ok + ' real.</span> <span class="chip ' + (d.no ? "no" : "cero") + '">' + d.no + ' no</span></span></div>';
+  }).join("") || '<div class="sub">Sin resultados</div>';
+  $("resumen").textContent = datos.length + " pozos | " + totOk + " visitas realizadas, " + totNo + " no realizadas";
+  $("aviso").textContent = aviso;
+  $("msg").textContent = (fuente ? "Datos: " + fuente : "") + (fuente ? " | " : "") + totOk + " realizadas, " + totNo + " no realizadas";
+  if (sel) mostrarDetalle(sel);
+  return pts;
+}
+
+/* ---------- Detalle del pozo ---------- */
+function seleccionar(k, sinZoom) {
+  sel = k;
+  var c = coords[k];
+  if (c && !sinZoom) map.flyTo([c.lat, c.lon], 18, { duration: 1.2 });
+  refrescar();
+}
+function mostrarDetalle(k) {
+  var c = coords[k], s = resumenDe(k), tot = s.ok + s.no, pct = tot ? Math.round(100 * s.ok / tot) : 0;
+  var porTipo = TIPOS.map(function () { return { ok: 0, no: 0 }; });
+  s.visitas.forEach(function (r) { porTipo[r.tipo][r.ok ? "ok" : "no"]++; });
+  var filas = porTipo.map(function (t, i) { return t.ok + t.no ? "<tr><td>" + TIPOS[i] + "</td><td><b>" + (t.ok + t.no) + "</b></td><td>" + t.ok + "</td><td>" + t.no + "</td></tr>" : ""; }).join("");
+  var v = s.visitas.slice().sort(function (a, b) { return b.num - a.num; });
+  var extra = [c.zona ? "Zona " + c.zona : "", c.clorado ? (/^si/.test(c.clorado) ? "Clorado" : /^no/.test(c.clorado) ? "No clorado" : "") : ""].filter(Boolean).join(" · ");
+  $("vista-detalle").innerHTML =
+    '<button class="btnl sec" id="volver">← Lista</button><button class="btnl" id="zoom">Ir al pozo</button>' +
+    "<h2>" + esc(c.nombre) + "</h2><div class='sub'>" + esc(extra) + (extra ? " · " : "") + c.lat.toFixed(5) + ", " + c.lon.toFixed(5) + "</div>" +
+    '<div class="kpis"><div class="kpi"><b>' + tot + "</b><span>visitas</span></div><div class='kpi'><b style='color:#2E7D32'>" + s.ok + "</b><span>realizadas</span></div>" +
+    "<div class='kpi'><b style='color:#C62828'>" + s.no + "</b><span>no realizadas</span></div><div class='kpi'><b>" + pct + "%</b><span>cumplimiento</span></div></div>" +
+    (filas ? "<table><tr><th>Motivo de la visita</th><th>Veces</th><th>Real.</th><th>No</th></tr>" + filas + "</table>" : "<div class='sub'>Sin visitas con los filtros actuales.</div>") +
+    "<h3 style='font-size:14px;margin:12px 0 4px'>Detalle de las visitas</h3>" +
+    v.map(function (r) {
+      return '<div class="visita ' + (r.ok ? "" : "no") + '"><b>' + r.fecha + "</b> · " + esc(r.per) + " · <b style='color:" + (r.ok ? "#2E7D32" : "#C62828") + "'>" + (r.ok ? "REALIZADA" : "NO REALIZADA") + "</b><br>" +
+        esc(r.act) + " <small>(" + TIPOS[r.tipo] + ")</small>" + (r.desc ? "<br><small>" + esc(r.desc) + "</small>" : "") + "</div>";
+    }).join("");
+  $("vista-lista").style.display = "none"; $("vista-detalle").style.display = "block";
+  $("volver").onclick = function () { sel = null; $("vista-detalle").style.display = "none"; $("vista-lista").style.display = "block"; refrescar(); };
+  $("zoom").onclick = function () { map.flyTo([c.lat, c.lon], 18, { duration: 1 }); };
+}
+
+/* ---------- Eventos ---------- */
+["fmes", "fper", "ocultar0", "orden"].forEach(function (id) { $(id).addEventListener("change", refrescar); });
+$("buscar").addEventListener("input", refrescar);
+$("vertodo").addEventListener("click", function () {
+  var pts = base.filter(function (k) { return coords[k]; }).map(function (k) { return [coords[k].lat, coords[k].lon]; });
+  if (pts.length > 1) map.fitBounds(pts, { padding: [50, 50] });
+});
+$("lista").addEventListener("click", function (e) {
+  var el = e.target.closest(".item"); if (el) seleccionar(el.getAttribute("data-k"));
+});
+$("file").addEventListener("change", function (e) {
+  var archivo = e.target.files[0]; if (!archivo) return;
+  var lector = new FileReader();
+  lector.onload = function (ev) { try { cargarLibro(ev.target.result, archivo.name); } catch (err) { $("msg").textContent = "No pude leer el archivo"; } };
+  lector.readAsArrayBuffer(archivo);
+});
+
+/* Al abrir: busca datos.xlsx junto a esta página (funciona al publicarla en GitHub Pages) */
+fetch("datos.xlsx?v=" + Date.now(), { cache: "no-store" })
+  .then(function (r) { if (!r.ok) throw new Error("sin archivo"); return r.arrayBuffer(); })
+  .then(function (b) { cargarLibro(b, "datos.xlsx"); })
+  .catch(function () { $("msg").textContent = "Carga tu Excel con el botón de arriba"; });
+</script>
+</body>
+</html>
